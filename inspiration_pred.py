@@ -5,6 +5,7 @@ This module retrieves and analyzes cross-domain research papers to identify
 potential interdisciplinary connections and solutions.
 """
 
+import os
 import json
 import argparse
 from collections import defaultdict
