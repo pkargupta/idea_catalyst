@@ -1,10 +1,17 @@
+import os
 import requests
 from collections import defaultdict
 import time
-from config import API_KEY
+
+try:
+    from config import API_KEY as _CONFIG_API_KEY
+except Exception:  # config.py is optional; env var is the primary configuration
+    _CONFIG_API_KEY = ""
+
+API_KEY = os.environ.get("SEMANTIC_SCHOLAR_API_KEY", _CONFIG_API_KEY)
 
 def search_semantic_scholar(query, coarse_domain, limit=5, year=None, baseline=False):
-    url = "http://api.semanticscholar.org/graph/v1/snippet/search"
+    url = "https://api.semanticscholar.org/graph/v1/snippet/search"
     # Valid Semantic Scholar domains
     valid_domains = {
         "Computer Science", "Medicine", "Chemistry", "Biology", "Materials Science",
@@ -48,7 +55,7 @@ def search_semantic_scholar(query, coarse_domain, limit=5, year=None, baseline=F
         response.raise_for_status()
 
 def fetch_paper_details(paper_id):
-    url = f"http://api.semanticscholar.org/graph/v1/paper/CorpusId:{paper_id}"
+    url = f"https://api.semanticscholar.org/graph/v1/paper/CorpusId:{paper_id}"
     params = {
         "fields": "title,abstract"
     }

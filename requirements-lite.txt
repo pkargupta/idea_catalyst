@@ -1,0 +1,6 @@
+# Lightweight dependencies for API mode (no vLLM / GPU needed).
+openai
+requests
+tqdm
+pydantic
+json_repair
