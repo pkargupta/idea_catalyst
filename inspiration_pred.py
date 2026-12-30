@@ -5,18 +5,16 @@ This module retrieves and analyzes cross-domain research papers to identify
 potential interdisciplinary connections and solutions.
 """
 
-import os
-# Environment configuration
-os.environ["HF_HOME"] = "/shared/data3/pk36/.cache"
-os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
-
 import json
 import argparse
 from collections import defaultdict
 import glob
 
 from tqdm import tqdm
-from vllm import LLM
+try:
+    from vllm import LLM
+except Exception:  # API mode: vLLM is optional (Linux + GPU only)
+    LLM = None
 
 from prompts import (
     create_initial_decomposition_prompt,
@@ -973,6 +971,29 @@ def parse_arguments():
         action="store_true",
         help="Skip processing if output file already exists."
     )
+    parser.add_argument(
+        "--use_api",
+        action="store_true",
+        help="Use an OpenAI-compatible API instead of a local vLLM server."
+    )
+    parser.add_argument(
+        "--api_model",
+        type=str,
+        default=os.environ.get("IDEA_CATALYST_MODEL", "gpt-4o-mini"),
+        help="Model name for --use_api mode (env: IDEA_CATALYST_MODEL)."
+    )
+    parser.add_argument(
+        "--api_base",
+        type=str,
+        default=None,
+        help="Base URL for --use_api mode (default: IDEA_CATALYST_API_BASE or OPENAI_BASE_URL)."
+    )
+    parser.add_argument(
+        "--tensor_parallel_size",
+        type=int,
+        default=2,
+        help="Number of GPUs for vLLM tensor parallelism (ignored with --use_api)."
+    )
 
     return parser.parse_args()
 
@@ -986,10 +1007,29 @@ def main():
     if not problems:
         return
 
-    # Initialize vLLM model
-    print("Loading model...")
-    llm = LLM(model=args.model_name, tensor_parallel_size=2)
-    print("Model loaded.\n")
+    if args.use_api:
+        api_key = os.environ.get("IDEA_CATALYST_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            raise SystemExit(
+                "API mode needs IDEA_CATALYST_API_KEY (or OPENAI_API_KEY) in the environment."
+            )
+        from openai import OpenAI
+        llm = OpenAI(
+            api_key=api_key,
+            base_url=args.api_base or os.environ.get("IDEA_CATALYST_API_BASE") or os.environ.get("OPENAI_BASE_URL") or None,
+        )
+        os.environ["IDEA_CATALYST_MODEL"] = args.api_model
+        print(f"Using OpenAI-compatible API model: {args.api_model}\n")
+    else:
+        if LLM is None:
+            raise SystemExit(
+                "vLLM is not installed. Re-run with --use_api and an OpenAI-compatible API key, "
+                "or install vLLM on a Linux GPU machine."
+            )
+        # Initialize vLLM model
+        print("Loading model...")
+        llm = LLM(model=args.model_name, tensor_parallel_size=args.tensor_parallel_size)
+        print("Model loaded.\n")
 
     # Process each problem
     for problem_id, problem_info in tqdm(problems.items(), total=len(problems)):

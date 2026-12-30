@@ -1,6 +1,11 @@
-from vllm import SamplingParams, LLM
-from vllm.sampling_params import StructuredOutputsParams
+try:
+    from vllm import SamplingParams, LLM
+    from vllm.sampling_params import StructuredOutputsParams
+except Exception:  # API mode: vLLM is optional (Linux + GPU only)
+    SamplingParams = LLM = StructuredOutputsParams = None
 import json_repair
+import os
+import time
 from typing import List, Dict
 from tqdm import tqdm
 from classes import Question, Domain
@@ -184,64 +189,88 @@ def convert_domain(input_name):
         return input_name
 
 
+def _api_structured_call(llm, messages, schema, model, temperature, max_tokens):
+    """One chat-completions call asking for JSON schema output, with graceful fallbacks."""
+    kwargs = {
+        "messages": messages,
+        "max_completion_tokens": max_tokens,
+        "model": model,
+    }
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    reason_effort = os.environ.get("IDEA_CATALYST_REASONING_EFFORT")
+    if reason_effort:
+        kwargs["reasoning_effort"] = reason_effort
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {"name": "output_schema", "schema": {**schema}},
+    }
+    try:
+        response = llm.chat.completions.create(**kwargs, response_format=response_format)
+    except Exception:
+        # Many OpenAI-compatible endpoints reject json_schema and/or temperature.
+        try:
+            kwargs.pop("temperature", None)
+            response = llm.chat.completions.create(**kwargs, response_format=response_format)
+        except Exception:
+            response = llm.chat.completions.create(**kwargs)
+    return response.choices[0].message.content or ""
+
+
 def batch_llm_inference(llm , messages_list: List[List[Dict]], schema: dict, temperature: float = 0.7, max_tokens: int = 2048) -> List[dict]:
     """
     Perform batch inference with structured output.
-    
+
     Args:
-        llm: vLLM model
+        llm: vLLM model, or an OpenAI-compatible client (API mode)
         messages_list: List of message sequences (each is a list of message dicts)
         schema: JSON schema for structured output
         temperature: Sampling temperature
-        
+
     Returns:
         List of parsed JSON responses
     """
-    if type(llm) == LLM:
+    if LLM is not None and type(llm) == LLM:
         sampling_params = SamplingParams(
             max_tokens=max_tokens,
             temperature=temperature,
             top_p=0.95,
             structured_outputs=StructuredOutputsParams(json=schema),
         )
-        
+
         responses = [r.outputs[0].text for r in llm.chat(messages_list, sampling_params, chat_template_kwargs={"include_reasoning": False})]
     else:
+        model = os.environ.get("IDEA_CATALYST_MODEL") or getattr(llm, "model_name", None) or "gpt-4o-mini"
         responses = []
         for messages in tqdm(messages_list):
+            messages = list(messages)
             if ("CrossDomainAnalysis" in str(schema)) or ("IdeaFragment" in str(schema)):
                 messages.insert(0, {"role": "system", "content": "You are collaborating with a human researcher to help spark creativity in their research ideation/brainstorming process. You are giving them inspiration from other domains on how to tackle their research problem. Ensure that you are not overly verbose and that your wording is easy to understand for all (junior and senior) researchers within Computer Science."})
-            attempts = 0
             response_output = None
-            while (response_output is None) or (len(response_output) == 0) or (attempts > 3):
-                attempts += 1
-                response = llm.chat.completions.create(
-                        messages=messages,
-                        max_completion_tokens=max_tokens,
-                        model="gpt-5-mini",
-                        reasoning_effort="none",
-                        response_format={
-                            'type': 'json_schema',
-                            'json_schema': {'name':'output_schema', 'schema': {**schema}}
-                        }
-                        #response_format={ "type": "json_schema", "json_schema": schema}
-                    )
-                response_output = response.choices[0].message.content
-            
-            responses.append(response_output)
+            for attempt in range(3):
+                try:
+                    response_output = _api_structured_call(llm, messages, schema, model, temperature, max_tokens)
+                except Exception as e:
+                    print(f"API call failed (attempt {attempt + 1}/3): {e}")
+                    time.sleep(2)
+                    response_output = None
+                if response_output:
+                    break
+            if not response_output:
+                print("API call returned empty output; skipping this item.")
+            responses.append(response_output or "")
 
-    
     # Parse all responses
     parsed_responses = []
     for response in responses:
         try:
-            parsed = json_repair.loads(response)
+            parsed = json_repair.loads(response) if response else None
             parsed_responses.append(parsed)
         except Exception as e:
             print(f"Error parsing response: {e}")
-            print(f"Response text: {response.outputs[0].text}")
+            print(f"Response text: {response[:2000] if isinstance(response, str) else response}")
             parsed_responses.append(None)
-    
+
     return parsed_responses
 
 

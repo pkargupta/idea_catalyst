@@ -28,10 +28,11 @@ pip install -r requirements.txt
 ```
 
 ### 2) Configure API keys
-`search.py` reads Semantic Scholar credentials from `config.py` (`API_KEY`).
+Set `SEMANTIC_SCHOLAR_API_KEY` in your environment (or create a `config.py` with `API_KEY = "..."`, still supported).
+For API mode, also set `IDEA_CATALYST_API_KEY` (or `OPENAI_API_KEY`), and optionally `IDEA_CATALYST_API_BASE` / `OPENAI_BASE_URL` and `IDEA_CATALYST_MODEL`.
 
 ### 3) Run the pipeline
-Default run (uses `data/cross-domain-inspiration-relations.json`):
+Default run (uses `data/cross-domain-inspiration-relations.json`, local vLLM on 2 GPUs):
 ```bash
 python inspiration_pred.py
 ```
@@ -41,12 +42,23 @@ Useful options:
 python inspiration_pred.py \
   --problem_file data/cross-domain-inspiration-relations.json \
   --model_name Qwen/Qwen3-14B \
+  --tensor_parallel_size 2 \
   --output_dir inspiration_pred_output \
   --max_papers_per_query 20 \
   --temp 0.7 \
   --min_rel_threshold 0.5 \
   --skip_if_exists
 ```
+
+#### API mode (no GPU / vLLM required)
+Lightweight dependencies: `pip install -r requirements-lite.txt`
+```bash
+export IDEA_CATALYST_API_KEY="sk-..."          # or OPENAI_API_KEY
+export IDEA_CATALYST_API_BASE="https://api.openai.com/v1"  # any OpenAI-compatible endpoint
+export IDEA_CATALYST_MODEL="gpt-4o-mini"
+python inspiration_pred.py --use_api --problem_file data/cross-domain-inspiration-relations.json
+```
+`vLLM` is imported lazily, so it is not needed in API mode.
 
 ### 4) Outputs
 Results are written to `inspiration_pred_output/*.json` (or your custom `--output_dir`).
