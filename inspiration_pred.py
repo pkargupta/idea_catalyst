@@ -612,8 +612,24 @@ def rank_interdisciplinary_potential(args, llm, research_problem, integrated_ide
         'criteria_wins': defaultdict(int)
     })
     for (idea_one_idx, idea_two_idx), comparison_output in zip(idea_pair_keys, ranking_outputs):
-        comparison = comparison_output["pairwise_comparisons"]
-        winner_idx = comparison["overall_winner"]
+        comparison = comparison_output
+        if isinstance(comparison, dict):
+            comparison = comparison.get("pairwise_comparisons", comparison)
+        # Some models (e.g. gpt-6.2-sol) wrap the single comparison in a list.
+        if isinstance(comparison, list):
+            comparison = next(
+                (c for c in comparison if isinstance(c, dict) and ("overall_winner" in c or "preferred_idea_index" in c)),
+                comparison[0] if comparison else None,
+            )
+        if not isinstance(comparison, dict):
+            continue
+        winner_idx = comparison.get("overall_winner", comparison.get("preferred_idea_index"))
+        try:
+            winner_idx = int(str(winner_idx).strip())
+        except (TypeError, ValueError):
+            continue
+        if winner_idx not in (1, 2):
+            continue
         if winner_idx == 1:
             winning_idea = idea_one_idx
             losing_idea = idea_two_idx
@@ -628,11 +644,19 @@ def rank_interdisciplinary_potential(args, llm, research_problem, integrated_ide
         idea_rankings[losing_idea]['total_comparisons'] += 1
 
         # Update criteria wins
-        for criterion, preferred_idx in comparison["criteria_preferences"].items():
-            if preferred_idx == winner_idx:
-                idea_rankings[winning_idea]['criteria_wins'][criterion] += 1
-            else:
-                idea_rankings[losing_idea]['criteria_wins'][criterion] += 1
+        criteria_prefs = comparison.get("criteria_preferences") or {}
+        if isinstance(criteria_prefs, list):
+            criteria_prefs = next((c for c in criteria_prefs if isinstance(c, dict)), {})
+        if isinstance(criteria_prefs, dict):
+            for criterion, preferred_idx in criteria_prefs.items():
+                try:
+                    preferred_idx = int(str(preferred_idx).strip())
+                except (TypeError, ValueError):
+                    continue
+                if preferred_idx == winner_idx:
+                    idea_rankings[winning_idea]['criteria_wins'][criterion] += 1
+                else:
+                    idea_rankings[losing_idea]['criteria_wins'][criterion] += 1
     
     # Compile all ideas' info (provide idea fragments for overall and criteria-specific rankings), sorted based on overall rank
     ranked_ideas = sorted(
